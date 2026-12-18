@@ -77,6 +77,11 @@ def test_medium_manual_properties_allowed_without_thermo_product() -> None:
   assert getattr(viscosity, 'to')(u.Pa * u.s).magnitude == pytest.approx(0.0012)
   assert getattr(conductivity, 'to')(u.W / u.m / u.degK).magnitude == pytest.approx(0.55)
 
+def test_medium_manual_properties_accept_int() -> None:
+  medium = module_under_test.Medium(prd='', name='manual', rho=1000, mu=1, k=1)
+
+  assert getattr(medium.rho, 'to')(u.kg / u.m**3).magnitude == pytest.approx(1000.0)
+
 def test_medium_without_product_requires_rho_mu_and_k() -> None:
   with pytest.raises(ValueError, match='Medium must have a valid prd or have a rho, mu and k'):
     module_under_test.Medium(prd='')

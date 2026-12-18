@@ -72,7 +72,8 @@ def test_comp_pump_speed_setter_accepts_scalar_and_updates_quantity() -> None:
 
   pump.speed = 1450
   assert pump.speed == 1450 * module_under_test.u.rpm
-  assert pump.calcH(5).to(module_under_test.u.m).magnitude == pytest.approx(9.0)
+  assert pump.calcH(5).to(module_under_test.u.m).magnitude == pytest.approx(1.5)
+  assert pump.calcH(10).to(module_under_test.u.m).magnitude == pytest.approx(0.0)
 
 def test_comp_pump_to_string_includes_metadata() -> None:
   pump = module_under_test.Comp_Pump(vendor='demo', spec='model', speed0=2900, dataQH=[0, 12, 10, 6, 20, 0])

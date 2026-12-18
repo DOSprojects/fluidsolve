@@ -68,7 +68,6 @@ catalogue values before running a network solve.
 # IMPORTS
 # =============================================================================
 from typing import Any
-import warnings
 import numpy as np
 from scipy.optimize import root
 import fluids.units as fu
@@ -210,9 +209,49 @@ class Comp_Appendage(flsb.Comp_Base):  # pylint: disable=invalid-name
   #def K(self, value: int | float) -> None:
   # K cannot be set
 
+  @property
+  def Aflow(self) -> Quantity:
+    ''' Flow area. Circular default; override for other cross sections. '''
+    return (np.pi / 4 * self._D**2).to(u.m**2)
+
+  @property
+  def Dh(self) -> Quantity:
+    ''' Hydraulic diameter. Circular default (D); override for other cross sections. '''
+    return self._D
+
+  @property
+  def phi(self) -> float:
+    ''' Laminar friction shape factor (f*Re = 64*phi). 1 for a circular pipe. '''
+    return 1.0
+
   # --------------------------------------------------------------------------
   # PHYSICS
-  def calcK(self, Q: Quantity, sense: int, pin: int=1, pout:int=2) -> float:  # pylint: disable=unused-argument
+  def calcV(self, Q: int | float | Quantity) -> Quantity:
+    ''' Mean flow velocity (m/s) from the flow area. '''
+    return (abs(flsa.toUnits(Q, u.m**3/u.h)) / self.Aflow).to(u.m/u.s)
+
+  def calcRe(self, Q: int | float | Quantity) -> Quantity:
+    ''' Reynolds number on the hydraulic diameter, divided by the shape factor
+    (Jones equivalent Reynolds number; plain Reynolds for a circular pipe). '''
+    Re = fu.Reynolds(V=self.calcV(Q), D=self.Dh, rho=self._medium.rho, mu=self._medium.mu)
+    return Re / self.phi
+
+  def calcFd(self, Q: int | float | Quantity) -> Any:
+    ''' Darcy friction factor for the hydraulic diameter. '''
+    return fu.friction_factor(self.calcRe(Q), eD=self._e / self.Dh)
+
+  def hasNoFlow(self, Q: int | float | Quantity) -> bool:
+    ''' Check for (numerically) zero flow.
+
+    Args:
+      Q (int | float | Quantity): Flow rate (plain numbers are m3/h).
+
+    Returns:
+      bool: True if the absolute flow is below 1e-15 m3/h (for arrays: for all elements).
+    '''
+    return bool(np.all(np.abs(abs(flsa.toUnits(Q, u.m**3/u.h)).magnitude) < 1e-15))
+
+  def calcK(self, Q: Quantity, sense: int=1, pin: int=1, pout:int=2) -> float:  # pylint: disable=unused-argument
     '''
     Head loss coefficient.
     Override in subclasses.
@@ -232,10 +271,18 @@ class Comp_Appendage(flsb.Comp_Base):  # pylint: disable=invalid-name
       Quantity: Head loss in equivalent meters of fluid.
     '''
     Qabs = abs(flsa.toUnits(Q, u.m**3/u.h))
-    Hdyn = flsu.KtoH(self.calcK(Qabs, sense, pin, pout), flsu.Qtov(Qabs, self._D))
+    Hdyn = flsu.KtoH(self.calcK(Qabs, sense, pin, pout), self.calcV(Qabs))
     return Hdyn * self._sign
 
   def toString(self, detail: int=0) -> str:
+    ''' Text representation including static head, length and diameter when set.
+
+    Args:
+      detail (int, optional): Level of detail.
+
+    Returns:
+      str: Description.
+    '''
     txt = super().toString(detail).rstrip('\n')
     if hasattr(self, '_Hs'):
       txt += f', Hs: {self._Hs:.2f~P}'
@@ -351,20 +398,17 @@ class Comp_Tube(Comp_Appendage):  # pylint: disable=invalid-name
 
   # --------------------------------------------------------------------------
   # PHYSICS
-  def calcK(self, Q: Quantity, sense: int, pin: int=1, pout:int=2) -> float:  # pylint: disable=unused-argument
+  def calcK(self, Q: Quantity, sense: int=1, pin: int=1, pout:int=2) -> float:  # pylint: disable=unused-argument
     ''' Calculate head loss coefficient K.
 
     Returns:
       int | float: Head loss coefficient K.
     '''
     Qabs = abs(flsa.toUnits(Q, u.m**3/u.h))
-    Qmag = Qabs.magnitude
-    if np.all(np.abs(Qmag) < 1e-15):
+    if self.hasNoFlow(Qabs):
       self._K = 0.0
       return self._K
-    Re = fu.Reynolds(V=flsu.Qtov(Qabs, self._D), D=self._D, rho=self._medium.rho, mu=self._medium.mu)
-    fd = fu.friction_factor(Re, eD=self._e/self._D)
-    self._K = (fd * self._L / self._D).to_base_units()
+    self._K = (self.calcFd(Qabs) * self._L / self.Dh).to_base_units()
     return self._K
 
   def calcH(self, Q: Quantity, sense: int=1, pin: int=1, pout:int=2) -> Quantity:
@@ -375,8 +419,7 @@ class Comp_Tube(Comp_Appendage):  # pylint: disable=invalid-name
     '''
     Qabs = abs(flsa.toUnits(Q, u.m**3/u.h))
     lsense = sense if pin < pout else -sense
-    self.calcK(Qabs, 1)
-    Hdyn = (8.0 * self._K * Qabs * Qabs / (self._D**4 * np.pi**2 * flsme.CTE_G)).to(u.m)
+    Hdyn = flsu.KtoH(self.calcK(Qabs, 1), self.calcV(Qabs))
     return (Hdyn - self._Hs * lsense) * self._sign
 
 # =============================================================================
@@ -512,7 +555,7 @@ class Comp_Bend(Comp_Appendage):  # pylint: disable=invalid-name
 
   # --------------------------------------------------------------------------
   # PHYSICS
-  def calcK(self, Q: int | float | Quantity, sense: int, pin: int=1, pout:int=2) -> int | float:
+  def calcK(self, Q: int | float | Quantity, sense: int=1, pin: int=1, pout:int=2) -> int | float:
     ''' Calculate head loss coefficient K.
 
     Args:
@@ -522,11 +565,9 @@ class Comp_Bend(Comp_Appendage):  # pylint: disable=invalid-name
       int | float: Head loss coefficient K.
     '''
     Qabs = abs(flsa.toUnits(Q, u.m**3/u.h))
-    if np.all(np.abs(Qabs.magnitude) < 1e-15):
+    if self.hasNoFlow(Qabs):
       return 0.0
-    Re = fu.Reynolds(V=flsu.Qtov(Qabs, self._D), D=self._D, rho=self._medium.rho, mu=self._medium.mu)
-    fd = fu.friction_factor(Re, eD=self._e/self._D)
-    return float(self._n) * fu.bend_rounded(Di=self._D, angle=self._A, fd=fd, bend_diameters=self._R)
+    return float(self._n) * fu.bend_rounded(Di=self._D, angle=self._A, fd=self.calcFd(Qabs), bend_diameters=self._R)
 
 # =============================================================================
 # LONG BEND
@@ -662,7 +703,7 @@ class Comp_BendLong(Comp_Appendage):  # pylint: disable=invalid-name
 
   # --------------------------------------------------------------------------
   # PHYSICS
-  def calcK(self, Q: int | float | Quantity, sense: int, pin: int=1, pout:int=2) -> int | float:
+  def calcK(self, Q: int | float | Quantity, sense: int=1, pin: int=1, pout:int=2) -> int | float:
     ''' Calculate head loss coefficient K.
 
     Args:
@@ -672,9 +713,9 @@ class Comp_BendLong(Comp_Appendage):  # pylint: disable=invalid-name
       int | float: Head loss coefficient K.
     '''
     Qabs = abs(flsa.toUnits(Q, u.m**3/u.h))
-    if np.all(np.abs(Qabs.magnitude) < 1e-15):
+    if self.hasNoFlow(Qabs):
       return 0.0
-    Re = fu.Reynolds(V=flsu.Qtov(Qabs, self._D), D=self._D, rho=self._medium.rho, mu=self._medium.mu)
+    Re = self.calcRe(Qabs)
     if self._Lu == 0:
       return float(self._n) * fu.bend_miter(self._A, Re=Re)
     else:
@@ -730,7 +771,7 @@ class Comp_Entrance(Comp_Appendage):  # pylint: disable=invalid-name
 
   # --------------------------------------------------------------------------
   # PHYSICS
-  def calcK(self, Q: Quantity, sense: int, pin: int=1, pout:int=2) -> float:
+  def calcK(self, Q: Quantity, sense: int=1, pin: int=1, pout:int=2) -> float:
     '''Calculate entrance or exit loss coefficient.
 
     Args:
@@ -848,7 +889,7 @@ class Comp_SharpReduction(Comp_Appendage):  # pylint: disable=invalid-name
 
   # --------------------------------------------------------------------------
   # PHYSICS
-  def calcK(self, Q: Quantity, sense: int, pin: int=1, pout:int=2) -> float:
+  def calcK(self, Q: Quantity, sense: int=1, pin: int=1, pout:int=2) -> float:
     '''Calculate contraction or diffuser loss coefficient.
 
     Args:
@@ -990,7 +1031,7 @@ class Comp_ConicalReduction(Comp_Appendage):  # pylint: disable=invalid-name
 
   # --------------------------------------------------------------------------
   # PHYSICS
-  def calcK(self, Q: int | float | Quantity, sense: int, pin: int=1, pout:int=2) -> float:
+  def calcK(self, Q: int | float | Quantity, sense: int=1, pin: int=1, pout:int=2) -> float:
     ''' Calculate head loss coefficient K.
 
     Returns:
@@ -1070,7 +1111,7 @@ class C_EntranceBeveled(Comp_Appendage):  # pylint: disable=invalid-name
 
   # --------------------------------------------------------------------------
   # PHYSICS
-  def calcK(self, Q: int | float | Quantity, sense: int, pin: int=1, pout:int=2) -> float:
+  def calcK(self, Q: int | float | Quantity, sense: int=1, pin: int=1, pout:int=2) -> float:
     ''' Calculate head loss coefficient K.
 
     Returns:
@@ -1087,14 +1128,30 @@ class C_EntranceBeveled(Comp_Appendage):  # pylint: disable=invalid-name
 class Comp_PHE(Comp_Appendage):  # pylint: disable=invalid-name
   ''' Hydraulic component representing a plate heat exchanger (PHE).
 
+  Pressure drop is the sum of the channel loss and the port loss.
+
+  Channel loss (Kakac correlation as collected at myengineeringtools.com,
+  'Plate Heat Exchanger Pressure Drop Calculation'; original source not verified)::
+
+    dP = 4 f Npasses (L / Dh) G^2 / (2 rho) (mu / mu_wall)^-0.17
+    Dh = 2 Dkanaal / Phi
+    f  = 19.4 Re^-0.589   (Re < 200)
+    f  = 2.99 Re^-0.183   (Re >= 200)
+
+  The viscosity correction (mu / mu_wall)^-0.17 is not applied (wall viscosity is
+  unknown, ratio taken as 1).
+
+  Port loss is 1.4 Npasses rho v^2 / 2 at port velocity v (same source). Npoorten
+  is not used.
+
   Args:
     Nplaten (int): Number of plates.
     Npasses (int): Number of passes.
     Phi (float): Ratio of real to projected plate surface.
     Lplaat (int | float | Quantity): Plate length (default in mm).
-    Bplaat (int | float | Quantity): Plate length (default in mm).
+    Bplaat (int | float | Quantity): Plate width (default in mm).
     Dkanaal (int | float | Quantity): Distance between two plates or channel width (mm).
-    Npoorten (int): Number of ports.
+    Npoorten (int): Number of ports (stored and shown only, not used in the calculation).
     Dpoort (int | float | Quantity): Port diameter (mm).
   '''
   # --------------------------------------------------------------------------
@@ -1169,7 +1226,7 @@ class Comp_PHE(Comp_Appendage):  # pylint: disable=invalid-name
 
   # --------------------------------------------------------------------------
   # PHYSICS
-  def calcK(self, Q: int | float | Quantity, sense: int, pin: int=1, pout:int=2) -> float:
+  def calcK(self, Q: int | float | Quantity, sense: int=1, pin: int=1, pout:int=2) -> float:
     ''' Calculate head loss coefficient K.
         Speed is a derived value calculated using Dpoort.
 
@@ -1183,7 +1240,7 @@ class Comp_PHE(Comp_Appendage):  # pylint: disable=invalid-name
     if np.all(np.abs(Qabs.magnitude) < 1e-15):
       return 0.0
     v = Qabs / (self._Dpoort**2*np.pi/4)
-    return (self.calcH(Qabs, sense, pin, pout) * 2 * flsme.CTE_G / (v**2)).to_base_units().magnitude
+    return (abs(self.calcH(Qabs, sense, pin, pout)) * 2 * flsme.CTE_G / (v**2)).to_base_units().magnitude
 
   def calcH(self, Q: int | float | Quantity, sense: int=1, pin: int=1, pout:int=2) -> float:
     ''' Calculate head loss in equivalent meters of fluid.
@@ -1209,10 +1266,12 @@ class Comp_PHE(Comp_Appendage):  # pylint: disable=invalid-name
     #print(f'Re= {Re:.0f~P}')
     f = np.where(Re_m < 200, 19.4*Re_m**(-0.589), 2.99*Re_m**(-0.183))
     #print(f'f= {f:.4f}')
-    P_kanalen = (4*f*self._Lplaat*self._Npasses/Dh*Gc**2/2/self._medium.rho*(1)**(-0.17)).to('Pa')
+    P_kanalen = (4*f*self._Lplaat*self._Npasses/Dh*Gc**2/2/self._medium.rho*(1)**(-0.17)).to('Pa')  # wall viscosity ratio taken as 1
     #print(f'kanalen= {P_kanalen}')
     # drukval in de poorten
-    P_poorten = (11.2 * 2 * self._medium.rho * Qabs**2 / np.pi**2 / self._Dpoort**4).to('Pa')
+    # port loss: 1.4 * Npasses * rho * v^2 / 2
+    v_poort = Qabs / (np.pi * self._Dpoort**2 / 4)
+    P_poorten = (1.4 * self._Npasses * self._medium.rho * v_poort**2 / 2).to('Pa')
     #print(f'P poorten= {P_poorten}')
     return fu.head_from_P(P=P_kanalen + P_poorten, rho=self._medium.rho).to(u.m) * self._sign
 
@@ -1269,17 +1328,47 @@ class Comp_Serial (Comp_Appendage):  # pylint: disable=invalid-name
   # PROPERTIES
   @property
   def components(self) -> list:
+    ''' Components in the series, in flow order.
+
+    Returns:
+      list: Component list.
+    '''
     return self._items
 
   def getComp(self, idx: int) -> flsb.Comp_Base:
+    ''' Get a component by index.
+
+    Args:
+      idx (int): Component index.
+
+    Returns:
+      flsb.Comp_Base: The component.
+    '''
     return self._items[idx]
 
   def setComp(self, idx: int, item: flsb.Comp_Base) -> Any:
+    ''' Replace a component by index.
+
+    Args:
+      idx (int): Component index.
+      item (flsb.Comp_Base): New component.
+
+    Returns:
+      flsb.Comp_Base: The new component.
+    '''
     self._items[idx] = item
     # item.medium = self._medium So item.medium = ... is illegal by design.
     return item
 
   def addComp(self, item: flsb.Comp_Base) -> Any:
+    ''' Append a component to the series.
+
+    Args:
+      item (flsb.Comp_Base): Component to add.
+
+    Returns:
+      flsb.Comp_Base: The added component.
+    '''
     self._items.append(item)
     # item.medium = self._medium So item.medium = ... is illegal by design.
     return item
@@ -1426,25 +1515,65 @@ class Comp_Parallel (Comp_Appendage):  # pylint: disable=invalid-name
 
   @property
   def components(self) -> list:
+    ''' Components in the parallel branches.
+
+    Returns:
+      list: Component list.
+    '''
     return self._items
 
   def getComp(self, idx: int) -> flsb.Comp_Base:
+    ''' Get a branch component by index.
+
+    Args:
+      idx (int): Component index.
+
+    Returns:
+      flsb.Comp_Base: The component.
+    '''
     return self._items[idx]
 
   def setComp(self, idx: int, item: flsb.Comp_Base) -> Any:
+    ''' Replace a branch component by index.
+
+    Args:
+      idx (int): Component index.
+      item (flsb.Comp_Base): New component.
+
+    Returns:
+      flsb.Comp_Base: The new component.
+    '''
     self._items[idx] = item
     item.medium = self._medium
     return item
 
   def addComp(self, item: flsb.Comp_Base) -> Any:
+    ''' Append a branch component.
+
+    Args:
+      item (flsb.Comp_Base): Component to add.
+
+    Returns:
+      flsb.Comp_Base: The added component.
+    '''
     self._items.append(item)
     #item.medium = self._medium
     return item
 
   def getH(self) -> Any:
+    ''' Get the last calculated head.
+
+    Returns:
+      Any: Head from the last calculation.
+    '''
     return self._H
 
   def getQ(self) -> Any:
+    ''' Get the last calculated flow rates.
+
+    Returns:
+      Any: Flow rate(s) from the last calculation.
+    '''
     return self._Q
 
   # --------------------------------------------------------------------------
@@ -1508,12 +1637,7 @@ class Comp_Parallel (Comp_Appendage):  # pylint: disable=invalid-name
       if solved:
         break
     else:
-      self._Q = [0.0 *u.m**3/u.h] * n_items
-      if n_items > 0:
-        self._Q[0] = Qmag * u.m**3/u.h
-      self._H = [0.0 *u.m] * n_items
-      warnings.warn(last_msg, RuntimeWarning, stacklevel=2)
-      return self._H[0]
+      raise flsa.ConvergenceError(last_msg)
     # process result
     self._Q = result *u.m**3/u.h
     self._H = [0.0] * n_items
@@ -1625,25 +1749,65 @@ class Comp_Parallel2 (Comp_Appendage):  # pylint: disable=invalid-name
 
   @property
   def components(self) -> list:
+    ''' Components in the parallel branches.
+
+    Returns:
+      list: Component list.
+    '''
     return self._items
 
   def getComp(self, idx: int) -> flsb.Comp_Base:
+    ''' Get a branch component by index.
+
+    Args:
+      idx (int): Component index.
+
+    Returns:
+      flsb.Comp_Base: The component.
+    '''
     return self._items[idx]
 
   def setComp(self, idx: int, item: flsb.Comp_Base) -> Any:
+    ''' Replace a branch component by index; it takes the medium of this component.
+
+    Args:
+      idx (int): Component index.
+      item (flsb.Comp_Base): New component.
+
+    Returns:
+      flsb.Comp_Base: The new component.
+    '''
     self._items[idx] = item
     item.medium = self._medium
     return item
 
   def addComp(self, item: flsb.Comp_Base) -> Any:
+    ''' Append a branch component; it takes the medium of this component.
+
+    Args:
+      item (flsb.Comp_Base): Component to add.
+
+    Returns:
+      flsb.Comp_Base: The added component.
+    '''
     self._items.append(item)
     item.medium = self._medium
     return item
 
   def getH(self) -> Any:
+    ''' Get the last calculated head.
+
+    Returns:
+      Any: Head from the last calculation.
+    '''
     return self._H
 
   def getQ(self) -> Any:
+    ''' Get the last calculated flow rates.
+
+    Returns:
+      Any: Flow rate(s) from the last calculation.
+    '''
     return self._Q
 
   # --------------------------------------------------------------------------
@@ -1699,10 +1863,7 @@ class Comp_Parallel2 (Comp_Appendage):  # pylint: disable=invalid-name
       if solved:
         break
     else:
-      self._Q = [Qmag *u.m**3/u.h, 0.0 *u.m**3/u.h]
-      self._H = [0.0 *u.m] * 2
-      warnings.warn(last_msg, RuntimeWarning, stacklevel=2)
-      return self._H[0]
+      raise flsa.ConvergenceError(last_msg)
     # process result
     self._Q = [q_mag *u.m**3/u.h, (Qmag - q_mag) *u.m**3/u.h]
     self._H = [self._items[0].calcH(self._Q[0], sense, pin, pout), self._items[1].calcH(self._Q[1], sense, pin, pout)]

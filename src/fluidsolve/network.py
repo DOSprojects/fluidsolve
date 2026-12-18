@@ -59,7 +59,6 @@ class to own its physical constitutive behavior.
 # IMPORTS
 # =============================================================================
 from typing import Any
-import warnings
 import numpy as np
 from scipy.optimize import root
 # module own
@@ -200,10 +199,16 @@ class Network:
   # METHODS
   def addComponents(self, components: list) -> None:
     ''' Add components to the network and rebuild the graph.
+        The call is atomic: when an entry is invalid or the graph cannot be built,
+        the network is left unchanged.
 
     Args:
       components (list): List of component dicts with keys ``comp``, ``nodes``, and optional ``sense``.
+
+    Raises:
+      ValueError: An entry is invalid or creates a duplicate segment.
     '''
+    new_items = []
     for item in components:
       if not isinstance(item, dict):
         raise ValueError(f'Invalid component entry: {item}')
@@ -212,21 +217,28 @@ class Network:
       nodes = item['nodes']
       sense = item.get('sense', +1)
       comp = item['comp']
-      if len(nodes) != comp.nports:
-        raise ValueError(f'Node count {len(nodes)} does not match component ports {comp.nports}')
-      if sense not in (+1, -1):
-        raise ValueError(f'sense must be +1 or -1, got {sense}')
       if not isinstance(comp, flsb.Comp_Base):
         raise ValueError(f'Unknown component: {comp}')
       if not isinstance(nodes, (list, tuple)):
         raise ValueError(f'Invalid nodes: {nodes}')
+      if len(nodes) != comp.nports:
+        raise ValueError(f'Node count {len(nodes)} does not match component ports {comp.nports}')
+      if sense not in (+1, -1):
+        raise ValueError(f'sense must be +1 or -1, got {sense}')
       # Canonicalize two-port sources: reversing nodes with sense=-1 is
       # physically equivalent to the opposite node order with sense=+1.
       if comp.isSource and comp.nports == 2 and sense == -1:
         nodes = [nodes[1], nodes[0]]
         sense = +1
-      self._components.append({'nodes': list(nodes), 'sense': sense, 'comp': comp,  })
-    self._recalc()
+      new_items.append({'nodes': list(nodes), 'sense': sense, 'comp': comp,  })
+    previous = self._components
+    self._components = previous + new_items
+    try:
+      self._recalc()
+    except Exception:
+      self._components = previous
+      self._recalc()
+      raise
 
   def calcNetwork(self, guess: Any=None) -> Any:
     ''' Solve the network using Newton-Raphson.
@@ -270,6 +282,7 @@ class Network:
 
     # Rebuild topology and equation matrices to reflect runtime state changes of components like multi-way valves.
     self._recalc()
+    self._checkConnected()
     seg_keys = self._usedSegmentKeys()
     segs = [self._segments[key] for key in seg_keys]
     B = np.asarray(self._funcs['B'])    # (n_nodes, n_segments)
@@ -323,11 +336,9 @@ class Network:
           err_msg = f'Network {self._name} solve [{method}] failed with status={root_res.status}'
       if sol is not None:
         break
-    # Process solution into result dict. If no valid solution was found, return zero flows and warning.
+    # Process solution into result dict. If no valid solution was found, raise.
     if sol is None:
-      self._result = [{'segment': key, 'Q': 0.0 * u.m**3 / u.h, 'H': 0.0 * u.m} for key in seg_keys]
-      warnings.warn(err_msg, RuntimeWarning, stacklevel=1)
-      return self._result
+      raise flsa.ConvergenceError(err_msg)
     self._result = []
     for i, key in enumerate(seg_keys):
       Q = sol[i] * u.m**3 / u.h
@@ -346,6 +357,30 @@ class Network:
     self._calcCycleBase()
     self._calcValidation()
     self._calcFuncs()
+
+  def _checkConnected(self) -> None:
+    ''' Check that all nodes are linked through active segments.
+
+    Raises:
+      ValueError: Some nodes cannot be reached from the others.
+    '''
+    if not self._nodes:
+      return
+    start = next((node for node in self._nodes if node in self._adjacency), self._nodes[0])
+    reached = {start}
+    todo = [start]
+    while todo:
+      node = todo.pop()
+      for _, node_next, _ in self._adjacency.get(node, []):
+        if node_next not in reached:
+          reached.add(node_next)
+          todo.append(node_next)
+    missing = [str(node) for node in self._nodes if node not in reached]
+    if missing:
+      raise ValueError(
+        f'Network {self._name} is not connected: nodes {", ".join(missing)} '  # pylint: disable=inconsistent-quotes
+        f'cannot be reached from node {start} through active segments'
+      )
 
   def _usedSegmentKeys(self) -> list[str]:
     ''' Return segment keys enabled for calculation. '''
@@ -444,14 +479,18 @@ class Network:
       cycle = path + [(seg_key, node_start, node_end, +1)]
       self._cyclebase.append(cycle)
 
-  def _calcValidation(self) -> None:
+  def _calcValidation(self) -> str:
     ''' Validate fundamental loop equations.
 
-    Raises ValueError when a loop is physically invalid.
+    Returns:
+      str: Report listing the components of each loop, or a note when the network has no loops.
+
+    Raises:
+      ValueError: When a loop is physically invalid.
     '''
     txt = ''
     if not self._cyclebase:
-      return 'Empty'
+      return 'No loops in network\n'
     has_source = any(seg['comp'].isSource for seg in self._segments.values() if seg.get('use', True))
     if not has_source:
       raise ValueError('Network has no energy source (no pump / pressure source present)')
@@ -493,37 +532,6 @@ class Network:
       for seg_key, _, _, sense in loop:
         C[i, seg_keys.index(seg_key)] = sense
     self._funcs['C'] = C
-    #print(self.format_BC_matrix())
-
-  #----------------------------------------------------------------------------
-  # PATH UTILITIES
-  def _sortCycle(self, cycle: list[list[tuple]]) -> list[list[tuple]]:
-    ''' Sort a cycle so it starts from the smallest node deterministically. '''
-    adj = {}
-    for comp in cycle:
-      adj.setdefault(comp[1], []).append(comp)
-    # deterministic ordering
-    for edges in adj.values():
-      edges.sort(key=lambda c: c[2])
-    # alphabetically smallest start node
-    start_node = min(adj)
-    stack = [start_node]
-    edge_stack = []
-    result = []
-    while stack:
-      node = stack[-1]
-      if node in adj and adj[node]:
-        comp = adj[node].pop(0)
-        stack.append(comp[2])
-        edge_stack.append(comp)
-      else:
-        stack.pop()
-        if edge_stack:
-          result.append(edge_stack.pop())
-    sortedlist = list(reversed(result))
-    # rotate so that smallest (start, end) edge is first
-    min_index = min(range(len(sortedlist)), key=lambda i: (sortedlist[i][1], sortedlist[i][2]))
-    return sortedlist[min_index:] + sortedlist[:min_index]
 
   #----------------------------------------------------------------------------
   # REPRESENTATION
@@ -688,9 +696,9 @@ class Network:
 
     B = self._funcs.get('B')
     C = self._funcs.get('C')
-    txt = f' Functions: Combined incidence matrix (B:{len(B)}) (C:{len(C)}):\n'
     if B is None or C is None:
-      txt += '  B/C matrices not initialized\n'
+      return ' Functions: B/C matrices not initialized\n'
+    txt = f' Functions: Combined incidence matrix (B:{len(B)}) (C:{len(C)}):\n'
     nodes = list(self._nodes)
     seg_keys = self._usedSegmentKeys()
     if not seg_keys:

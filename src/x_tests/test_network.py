@@ -105,7 +105,7 @@ def test_network_add_components_validates_entries() -> None:
     module_under_test.Network(components=[{'comp': comp, 'nodes': ['A']}])
   with pytest.raises(ValueError, match=r'sense must be \+1 or -1'):
     module_under_test.Network(components=[{'comp': comp, 'nodes': ['A', 'B'], 'sense': 0}])
-  with pytest.raises(AttributeError):
+  with pytest.raises(ValueError, match='Unknown component'):
     module_under_test.Network(components=[{'comp': object(), 'nodes': ['A', 'B']}])
   with pytest.raises(ValueError, match='Invalid nodes'):
     module_under_test.Network(components=[{'comp': comp, 'nodes': 'AB'}])
@@ -214,6 +214,30 @@ def test_network_detects_duplicate_segments() -> None:
       ]
     )
 
+def test_network_validation_report_without_loops() -> None:
+  network = module_under_test.Network(components=[{'comp': DummyResist('R1'), 'nodes': ['A', 'B']}])
+
+  assert network.networkValidationtoString() == 'No loops in network\n'
+
+def test_network_function_string_without_matrices() -> None:
+  network = module_under_test.Network(components=[{'comp': DummyResist('R1'), 'nodes': ['A', 'B']}])
+  network._funcs = {'B': None, 'C': None}
+
+  assert 'not initialized' in network.functionString()
+
+def test_network_add_components_is_atomic_on_failure() -> None:
+  network = module_under_test.Network(components=[{'comp': DummyResist('R1'), 'nodes': ['A', 'B']}])
+
+  with pytest.raises(ValueError, match='Duplicate segment R1:A-B'):
+    network.addComponents([{'comp': DummyResist('R2'), 'nodes': ['B', 'C']}, {'comp': DummyResist('R1'), 'nodes': ['A', 'B']}])
+  with pytest.raises(ValueError, match='Invalid nodes'):
+    network.addComponents([{'comp': DummyResist('R3'), 'nodes': ['B', 'C']}, {'comp': DummyResist('R4'), 'nodes': 'AB'}])
+
+  assert [item['comp'].name for item in network.components] == ['R1']
+  assert list(network.nodes) == ['A', 'B']
+  network.addComponents([{'comp': DummyResist('R5'), 'nodes': ['B', 'C']}])
+  assert list(network.nodes) == ['A', 'B', 'C']
+
 def test_network_calc_network_returns_segment_results(monkeypatch) -> None:
   network = module_under_test.Network(
     name='Line',
@@ -269,8 +293,11 @@ def test_network_calc_network_rejects_inconsistent_or_failed_systems(monkeypatch
     ]
   )
 
-  with pytest.raises(ValueError, match='Inconsistent equation system'):
+  with pytest.raises(ValueError, match='is not connected: nodes C, D'):
     network.calcNetwork()
+
+  assert len(network.nodes) == 4  # building and printing a partial network stays allowed
+  assert 'Nodes (4)' in network.toString()
 
   solvable = module_under_test.Network(
     components=[{'comp': DummyResist('R3'), 'nodes': ['A', 'B']}],
@@ -281,10 +308,22 @@ def test_network_calc_network_rejects_inconsistent_or_failed_systems(monkeypatch
     lambda *args, **kwargs: types.SimpleNamespace(success=False, message='failed', status=4),
   )
 
-  with pytest.warns(RuntimeWarning, match='did not converge|failed'):
-    result = solvable.calcNetwork()
+  with pytest.raises(module_under_test.flsa.ConvergenceError, match='did not converge|failed'):
+    solvable.calcNetwork()
 
-  assert result[0]['Q'].to(module_under_test.u.m**3 / module_under_test.u.h).magnitude == pytest.approx(0.0)
+def test_network_calc_network_names_unreachable_nodes_of_separate_loops() -> None:
+  network = module_under_test.Network(
+    name='N2',
+    components=[
+      {'comp': DummyPump('P1'), 'nodes': ['A', 'B']},
+      {'comp': DummyResist('R1'), 'nodes': ['B', 'A']},
+      {'comp': DummyPump('P2'), 'nodes': ['C', 'D']},
+      {'comp': DummyResist('R2'), 'nodes': ['D', 'C']},
+    ]
+  )
+
+  with pytest.raises(ValueError, match='Network N2 is not connected: nodes C, D'):
+    network.calcNetwork()
 
 def test_network_string_helpers_include_topology_and_results() -> None:
   network = _triangle_network()

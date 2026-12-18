@@ -146,7 +146,7 @@ class Medium ():
       self._rho: Quantity = args.getArg(
         'rho',
         [
-          flsa.vFun.istype(float, Quantity),
+          flsa.vFun.istype(int, float, Quantity),
           flsa.vFun.tounits(u.kg/u.m**3)
         ]
       )
@@ -154,7 +154,7 @@ class Medium ():
       self._mu: Quantity = args.getArg(
         'mu',
         [
-          flsa.vFun.istype(float, Quantity),
+          flsa.vFun.istype(int, float, Quantity),
           flsa.vFun.tounits(u.Pa*u.s)
         ]
       )
@@ -162,7 +162,7 @@ class Medium ():
       self._k: Quantity = args.getArg(
         'k',
         [
-          flsa.vFun.istype(float, Quantity),
+          flsa.vFun.istype(int, float, Quantity),
           flsa.vFun.tounits(u.W/u.m/u.degK)
         ]
       )

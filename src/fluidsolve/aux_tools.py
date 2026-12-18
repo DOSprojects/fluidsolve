@@ -51,6 +51,12 @@ from pint     import _DEFAULT_REGISTRY as u
 from pint     import Quantity
 
 # =============================================================================
+# EXCEPTIONS
+# =============================================================================
+class ConvergenceError(RuntimeError):
+  ''' Raised when a numerical solver finds no valid solution. '''
+
+# =============================================================================
 # SOME HELPER FUNCTIONS
 # =============================================================================
 def toUnits(value: int | float | Quantity, units: Quantity, magnitude: bool=False) -> Quantity:
@@ -141,14 +147,14 @@ class GetArgs ():
       raise TypeError(f'Error: The arguments input {args_in} is not a dict')
     self._args = args_in
 
-  def getArg (self, name: str, validators: list=[], remove: Any=True) -> Any:
+  def getArg (self, name: str, validators: list | None=None, remove: Any=True) -> Any:
     ''' Get an argument value based on the key from an argument dict or kwargs dict.
         A list of validator functions (see class vFun) can be added to validate or to modify the passed argument.
         Then this item is removed from the list of arguments (thus making it possible to check if every argument is used just once).
 
     Args:
       name (str): Key of the argument in the internal argument dict.
-      validators (list, optional): The list with validator functions.
+      validators (list, optional): The list with validator functions (default: none).
       remove (bool, optional): Remove the argument after processing.
 
     Raises:
@@ -165,6 +171,8 @@ class GetArgs ():
     #print('name:', name)
     #print('validators:', validators)
     # check syntax
+    if validators is None:
+      validators = []
     if not isinstance(name, str):
       raise TypeError(f'Error: The name argument {name} is not a str')
     if not isinstance(validators, list):

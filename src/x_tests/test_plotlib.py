@@ -331,6 +331,13 @@ def test_plotaxis_grid_and_extra_validation() -> None:
   with pytest.raises(ValueError, match='Invalid extra'):
     grid.setExtra('bad', alpha=0.5)
 
+def test_plotaxis_ticks_stay_within_limits_for_fractional_step() -> None:
+  graph = DummyParent()
+  module_under_test.PlotAxis(graph, type='x1', vmin=0, vmax=1, vstep=0.25).show()
+
+  ticks = [c for c in graph.axes.calls if c[0] == 'set_xticks'][0][1][0]
+  assert list(ticks) == [0.0, 0.25, 0.5, 0.75, 1.0]
+
 def test_plotaxis_applies_manual_limits_even_when_auto_ticks_remain_enabled() -> None:
   graph = DummyParent()
 

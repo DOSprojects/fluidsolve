@@ -51,7 +51,7 @@ Example::
 from typing import Any
 import copy
 import math
-import warnings
+
 from scipy.optimize import root
 # module own
 import fluidsolve.aux_tools  as flsa
@@ -159,7 +159,8 @@ class Comp_Base:  # pylint: disable=invalid-name
 
   def connections(self, state: int | None = None):  # pylint: disable=unused-argument
     ''' Return internal port connections for the given state.
-        Default: simple 2-port component
+        Default: simple 2-port component, always connecting port 1 and 2.
+        Components with more than two ports must override this method.
     '''
     return [(1, 2)]
 
@@ -262,7 +263,10 @@ class Comp_Base:  # pylint: disable=invalid-name
       pout: Outlet port number.
 
     Returns:
-      Quantity: Flow rate in m3/h.
+      Quantity: Flow rate in m3/h (always non-negative; the residual is symmetric in Q).
+
+    Raises:
+      ConvergenceError: If no solver finds a valid flow rate.
     '''
     def F(q: Any) -> Any:
       return (H - abs(self.calcH(q * u.m**3 / u.h, sense, pin, pout))).magnitude
@@ -293,9 +297,8 @@ class Comp_Base:  # pylint: disable=invalid-name
         if not math.isfinite(q_mag):
           last_msg = f'Invalid root Q={q_mag}'
           continue
-        return q_mag * u.m**3 / u.h
-    warnings.warn(f'calcQ did not converge: {last_msg}. Returning Q=0.', RuntimeWarning, stacklevel=2)
-    return 0.0 * u.m**3 / u.h
+        return abs(q_mag) * u.m**3 / u.h
+    raise flsa.ConvergenceError(f'calcQ did not converge: {last_msg}')
 
   # --------------------------------------------------------------------------
   # UTILITIES
@@ -368,16 +371,49 @@ class Comp_Reverse(Comp_Base):  # pylint: disable=invalid-name
   # --------------------------------------------------------------------------
   # PHYSICS
   def calcK(self, Q: Quantity, sense: int=1, pin: int=1, pout:int=2) -> Any:
+    ''' Loss coefficient of the wrapped component in the reversed direction.
+
+    Args:
+      Q (Quantity): Flow rate.
+      sense (int, optional): Flow direction indicator.
+      pin (int, optional): Inlet port index.
+      pout (int, optional): Outlet port index.
+
+    Returns:
+      Any: Head loss coefficient.
+
+    Raises:
+      AttributeError: If the wrapped component has no ``calcK``.
+    '''
     if hasattr(self._rev, 'calcK'):
       return self._rev.calcK(Q, -sense, pin, pout)
     raise AttributeError(f'{type(self._rev).__name__} has no calcK')
 
   def calcH(self, Q: Any, sense: int=1, pin: int=1, pout:int=2) -> float:
+    ''' Head of the wrapped component in the reversed direction.
+
+    Args:
+      Q (Any): Flow rate.
+      sense (int, optional): Flow direction indicator.
+      pin (int, optional): Inlet port index.
+      pout (int, optional): Outlet port index.
+
+    Returns:
+      float: Head loss.
+    '''
     return self._rev.calcH(Q, -sense, pin, pout)
 
   # --------------------------------------------------------------------------
   # REPRESENTATION
   def toString(self, detail: int = 0) -> str:
+    ''' Text representation including the wrapped component.
+
+    Args:
+      detail (int, optional): Level of detail.
+
+    Returns:
+      str: Description.
+    '''
     if detail == 0:
       txt = f'Component: "{self._name}" [{self._part}]\n'  # pylint: disable=inconsistent-quotes
       txt += f' reverse: "{self._rev.name}"  [{self._rev.part}]\n'
@@ -391,5 +427,11 @@ class Comp_Reverse(Comp_Base):  # pylint: disable=invalid-name
   # --------------------------------------------------------------------------
   # TRANSPARENT DELEGATION
   def __getattr__(self, name: Any) -> Any:
-    ''' Delegate unknown attributes to the wrapped component. '''
+    ''' Delegate unknown attributes to the wrapped component.
+
+    ``_rev`` and special (dunder) names are never delegated, otherwise ``copy``,
+    ``deepcopy`` and pickling recurse before ``_rev`` exists.
+    '''
+    if name == '_rev' or (name.startswith('__') and name.endswith('__')):
+      raise AttributeError(name)
     return getattr(self._rev, name)

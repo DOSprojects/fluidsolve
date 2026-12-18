@@ -49,9 +49,17 @@ def test_kv_cv_and_k_conversions_roundtrip() -> None:
   cv = module_under_test.KvtoCv(kv)
   kv_back = module_under_test.CvtoKv(cv)
 
-  assert kv_back.to(u.m**3 / u.h).magnitude == pytest.approx(kv.to(u.m**3 / u.h).magnitude)
-  with pytest.raises(Exception):
-    module_under_test.KtoKv(15.0, diameter)
+  assert cv.to(u.gal / u.min).magnitude == pytest.approx(1.156 * 25)
+  assert kv_back.to(u.m**3 / u.h).magnitude == pytest.approx(25)
+
+  k = module_under_test.KvtoK(kv, diameter)
+  assert module_under_test.KtoKv(k, diameter).to(u.m**3 / u.h).magnitude == pytest.approx(25)
+  assert module_under_test.CvtoK(cv, diameter) == pytest.approx(k)
+  assert module_under_test.KtoCv(k, diameter).to(u.gal / u.min).magnitude == pytest.approx(cv.magnitude)
+
+def test_kv_conversions_take_plain_diameter_in_mm() -> None:
+  assert module_under_test.KvtoK(10, 50) == pytest.approx(module_under_test.KvtoK(10, 50 * u.mm))
+  assert module_under_test.KvtoK(10, 50 * u.mm) == pytest.approx(100.0, rel=1e-3)
 
 def test_head_pressure_and_velocity_flow_conversions_are_consistent() -> None:
   rho = 998 * u.kg / u.m**3
@@ -119,7 +127,10 @@ def test_calc_orifice_branches_and_solver_arguments(monkeypatch) -> None:
   assert out_pout.to(u.bar).magnitude == pytest.approx(1.1)
   assert out_q.to(u.m**3 / u.h).magnitude > 0.0
   assert captured['meter_type'] == 'ISO 5167 orifice'
-  assert captured['taps'] in ['corner', '25 millimeter']
+  assert captured['taps'] == 'corner'
+
+  module_under_test.calcOrifice(Q=3, d=50, orifice=25, Pout=1, taps='flange')
+  assert captured['taps'] == 'flange'
 
   with pytest.raises(ValueError, match='Name d not found'):
     module_under_test.calcOrifice(Q=3, orifice='corner', Pin=2, Pout=1)

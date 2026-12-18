@@ -356,10 +356,24 @@ class Comp_Pump(flsb.Comp_Base):  # pylint: disable=invalid-name
 
   # --------------------------------------------------------------------------
   # UTILITIES
+  def _curveFactor(self) -> float:
+    ''' Scale factor of the rated curve (affinity laws): Q scales with
+        the factor, H with its square.
+
+    Returns:
+      float: Scale factor (1 at rated conditions).
+    '''
+    return float((self._speed / self._speed0).magnitude)
+
   def updateCurve(self) -> Any:
     ''' Update curve arrays and interpolation functions. '''
-    self._dataQ = self._dataQ0
-    self._dataH = self._dataH0
+    factor = self._curveFactor()
+    if factor == 1:
+      self._dataQ = self._dataQ0
+      self._dataH = self._dataH0
+    else:
+      self._dataQ = self._dataQ0 * factor
+      self._dataH = self._dataH0 * factor ** 2
     # probably in future: interp1d obsolete
     self._funQtoH = interp1d(self._dataQ, self._dataH, fill_value='extrapolate')
     self._funHtoQ = interp1d(self._dataH, self._dataQ, fill_value='extrapolate')
@@ -449,14 +463,22 @@ class Comp_PumpCentrifugal(Comp_Pump):  # pylint: disable=invalid-name
 
   # --------------------------------------------------------------------------
   # UTILITIES
+  def _curveFactor(self) -> float:
+    ''' Scale factor of the rated curve from speed and impeller size.
+
+    Returns:
+      float: Scale factor (1 at rated conditions).
+    '''
+    return float((self._speed / self._speed0 * self._impeller / self._impeller0).magnitude)
+
   def updateCurve(self) -> None:
     ''' Update curve arrays and interpolation functions. '''
     # impact of speed - impeller size
-    if self._speed == self._speed0:
+    factor = self._curveFactor()
+    if factor == 1:
       self._dataQ = self._dataQ0
       self._dataH = self._dataH0
     else:
-      factor = (self._speed / self._speed0 * self._impeller / self._impeller0).magnitude
       self._dataQ = self._dataQ0 * factor
       self._dataH = self._dataH0 * factor ** 2
     # cut negative H

@@ -69,7 +69,7 @@ def test_path_defaults_and_accessors() -> None:
   assert path.name == 'Loop'
   assert not path.components
   assert path.componentsString() == '   <none>\n\n'
-  assert str(path) == 'Path "Loop"\n'
+  assert str(path) == 'Path "Loop": 0 Components\n'
 
 def test_path_add_components_normalizes_two_port_entries() -> None:
   comp = DummyComp('P1', head=2.0)

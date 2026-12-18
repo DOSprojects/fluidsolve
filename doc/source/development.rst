@@ -9,24 +9,35 @@ Development setup
 
 See the *Step by step installation (virtual environment)* section in the readme. Mind the remarks for dev mode.
 
-* Clone the GitHub repository.
-* Put that repository in the D:\fluidsolve folder.
-* Install fluidsolve in editable mode.
+* Clone the GitHub repository into the D:\fluidsolve folder. The folder must be empty (or not exist yet).
+* Create and activate a virtual environment.
+* Install fluidsolve in editable mode, including the dev, test and doc extras.
     In the terminal:
 
         .. code-block:: console
 
+            git clone https://github.com/DOSprojects/fluidsolve.git D:\fluidsolve
             D:
             cd \fluidsolve
-            pip install -e .
+            python -m venv .venv
+            .venv\Scripts\activate
+            pip install -e ".[dev,test,doc]"
 
     This will give an error if git is not initialized. The documentation build needs git to get the version.
+* Run the tests:
+
+    .. code-block:: console
+
+        python -m pytest
 
 Coding guidelines
 =================
 
 * Use Python 3
 * Use docstrings for classes, methods and functions
+* Use Google style docstrings (``Args:``, ``Returns:``, ``Raises:``); they are rendered by Sphinx napoleon
+* Document constructor arguments in the class docstring (``__init__`` itself needs none)
+* Property setters do not need a docstring; document the getter
 
 Conventions
 -----------

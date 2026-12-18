@@ -25,13 +25,19 @@ Conventions:
 * component physics is delegated to each component's ``calcH`` / ``calcP``,
 * path-level solve routines aggregate these local relations in order.
 
+A ``Path`` holds only dissipative components (sign -1), i.e. it is the system
+curve. Pumps are kept outside of it: pass them to ``calcOperatingPoint`` (several
+pumps in series, e.g. a booster, go in a ``PumpSerial``). The operating point does
+not depend on where a pump sits in a branch-free loop.
+
 Typical usage::
 
   p = Path(name='loop', components=[
-      {'comp': pump, 'sense': +1, 'pin': 1, 'pout': 2},
       {'comp': tube, 'sense': +1, 'pin': 1, 'pout': 2},
+      {'comp': bend, 'sense': +1, 'pin': 1, 'pout': 2},
   ])
   H = p.calcH(2.0 * u.m**3 / u.h)
+  Q, H = calcOperatingPoint(pump, p)
 
 Use ``Path`` when a full graph-based network is unnecessary and a deterministic
 series model is sufficient.
@@ -255,7 +261,7 @@ class Path(flsb.Comp_Base):
     '''
     txt = f'Path "{self._name}"'
     if detail == 0:
-      txt = f': {len(self._items)} Components "\n'
+      txt += f': {len(self._items)} Components\n'
     else:
       txt += f'\n  Components ({len(self._items)}):\n'
       txt += self.componentsString()

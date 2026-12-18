@@ -146,6 +146,17 @@ def test_plot_qhcurve_initializes_graph_axes_and_optional_widgets(monkeypatch) -
   assert getattr(plotter._sliders[0], 'kwargs')['r'] == 1
   assert getattr(plotter._sliders[0], 'kwargs')['c'] == '0:9'
 
+def test_plot_qhcurve_accepts_single_objects(monkeypatch) -> None:
+  _install_plot_stubs(monkeypatch)
+  pump, circuit = object(), object()
+
+  plotter = module_under_test.PlotQHcurve(pumps=pump, circuits=circuit, wpoints=(1, 2))
+
+  assert plotter._pumps == [pump]
+  assert plotter._circuits == [circuit]
+  assert plotter._wpoints == [1, 2]
+  assert plotter._spoints == []
+
 def test_prepare_show_creates_plot_objects_and_populates_data(monkeypatch) -> None:
   _install_plot_stubs(monkeypatch)
 
