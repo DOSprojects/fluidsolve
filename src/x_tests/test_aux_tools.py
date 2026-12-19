@@ -72,6 +72,12 @@ def test_getargs_getarg_keeps_value_when_remove_false() -> None:
   assert result == 'abc'
   assert args.restArgs() == {'name': 'abc'}
 
+def test_getargs_getarg_without_validators_does_not_share_state() -> None:
+  assert module_under_test.GetArgs({'a': 1}).getArg('a') == 1
+  assert module_under_test.GetArgs({'b': 2}).getArg('b', None) == 2
+  with pytest.raises(ValueError, match='Name c not found'):
+    module_under_test.GetArgs({}).getArg('c')
+
 def test_getargs_invalid_name_type_raises() -> None:
   args = module_under_test.GetArgs({'name': 'abc'})
   with pytest.raises(TypeError, match='name argument 1 is not a str'):

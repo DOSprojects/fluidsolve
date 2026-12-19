@@ -3,21 +3,21 @@ Factory and registry entry points for fluidsolve objects.
 
 This module centralizes object creation and naming for components,
 working points, paths, and networks. Direct class construction is still
-possible, but using the factory helpers is recommended because they enforce
-consistent defaults and unique names.
+possible, but using the factory helpers is recommended because they apply
+consistent defaults and generate component and working point names.
 
 Main responsibilities:
 
 * initialize module-wide defaults (prefixes, default medium/material),
-* create and register components through builder helpers,
-* create working points, paths, and networks with consistent naming,
-* expose lookup helpers for already-created objects.
+* register component classes and create components through ``getComp``,
+* create working points, paths, and networks through factory helpers.
 
 Why this matters:
 
-Several parts of the toolkit rely on stable object naming and centralized
-defaults. Bypassing the factories can lead to duplicate names or mismatched
-default conditions, which may affect downstream network and plotting tools.
+Several parts of the toolkit rely on consistent defaults. Bypassing the
+factories can lead to mismatched default conditions (medium, material), which
+may affect downstream network and plotting tools. Names are not checked for
+uniqueness when you pass them explicitly.
 
 Typical usage::
 
@@ -27,17 +27,16 @@ Typical usage::
 
 Registry internals:
 
-* components, paths, networks, and working points are kept in module-level
-  dictionaries,
-* helper getters return existing objects by name,
+* component classes and working point classes are kept in module-level
+  dictionaries, keyed by the ``comp`` and ``wpt`` arguments of the factories,
 * auto-index counters generate deterministic names when explicit names are not
   provided.
 
 Naming/default policy:
 
 * prefixes are configurable through ``initFluidsolve``,
-* default medium and material are configured once and reused by factories,
-* this ensures consistent assumptions across independently created objects.
+* default medium and material are configured through ``initFluidsolve`` or the
+  ``setDefault...`` functions and reused by the factories.
 
 Typical end-to-end flow::
 
@@ -64,6 +63,7 @@ import fluidsolve.medium      as flsme
 import fluidsolve.material    as flsma
 import fluidsolve.comp_base   as flsb
 import fluidsolve.comp_resist as flsc
+import fluidsolve.comp_double_wall as flsdw
 import fluidsolve.comp_pump   as flsp
 import fluidsolve.comp_valve  as flsv
 import fluidsolve.wpoint      as flswp
@@ -76,8 +76,6 @@ Quantity  = flsme.Quantity  # type: ignore[misc]
 # =============================================================================
 # INITIALISATION
 # =============================================================================
-_nets   : dict    = {}
-_paths  : dict    = {}
 _comps  : dict    = {}
 _wpts   : dict    = {
   's' : flswp.Wpoint,
@@ -98,7 +96,8 @@ _default_medium: flsme.Medium = flsme.Medium(prd='water')
 # --------------------------------------------------------------------------
 # INITIALIZE
 def initFluidsolve(**kwargs: int) -> None:
-  ''' Initialize module-wide defaults used by the factory helpers.
+  ''' Set module-wide defaults used by the factory helpers.
+  Only the passed arguments are changed; the others keep their current value.
 
   Args:
     prefix_comp (str, optional): Prefix for auto-generated component names.
@@ -111,31 +110,31 @@ def initFluidsolve(**kwargs: int) -> None:
   _prefix_comp = args_in.getArg(
     'prefix_comp',
     [
-        flsa.vFun.default('C'),
+        flsa.vFun.default(_prefix_comp),
         flsa.vFun.istype(str),
     ]
   )
   _prefix_wpt = args_in.getArg(
     'prefix_wpt',
     [
-        flsa.vFun.default('Wp'),
+        flsa.vFun.default(_prefix_wpt),
         flsa.vFun.istype(str),
     ]
   )
   _default_material = args_in.getArg(
     'default_material',
     [
-        flsa.vFun.default(flsma.Material(mat='rvs')),
+        flsa.vFun.default(_default_material),
         flsa.vFun.istype((str, flsma.Material)),
-        flsa.vFun.tolambda(lambda x: x if isinstance(x, flsma.Material) else flsma.Material(mat=x))
+        flsa.vFun.tolambda(_toMaterial)
     ]
   )
   _default_medium = args_in.getArg(
     'default_medium',
     [
-        flsa.vFun.default(flsme.Medium(prd='water')),
+        flsa.vFun.default(_default_medium),
         flsa.vFun.istype((str, flsme.Medium)),
-        flsa.vFun.tolambda(lambda x: x if isinstance(x, flsme.Medium) else flsme.Medium(prd=x))
+        flsa.vFun.tolambda(_toMedium)
     ]
   )
 
@@ -176,7 +175,7 @@ def registerComps(comps: dict, raiseerror: bool=True) -> bool:
       result = False
   return result
 
-def registerAllComps(raiseerror: bool=True) -> bool:  # pylint: disable=unused-argument
+def registerAllComps(raiseerror: bool=True) -> bool:
   ''' Register all built-in component classes.
 
   Args:
@@ -189,7 +188,7 @@ def registerAllComps(raiseerror: bool=True) -> bool:  # pylint: disable=unused-a
   if not registerComps({
       'Dummy'             : flsb.Comp_Dummy,
       'Reverse'           : flsb.Comp_Reverse,
-  }):
+  }, raiseerror):
     result = False
   if not registerComps({
       'Hstatic'           : flsc.Comp_Hstatic,
@@ -205,14 +204,23 @@ def registerAllComps(raiseerror: bool=True) -> bool:  # pylint: disable=unused-a
       'Serial'            : flsc.Comp_Serial,
       'Parallel'          : flsc.Comp_Parallel,
       'Parallel2'         : flsc.Comp_Parallel2,
-  }):
+  }, raiseerror):
+    result = False
+  if not registerComps({
+      'DWTube'            : flsdw.Comp_DWTube,
+      'DWBend'            : flsdw.Comp_DWBend,
+      'DWBendLong'        : flsdw.Comp_DWBendLong,
+      'DWOutlet'          : flsdw.Comp_DWOutlet,
+      'DWInlet'           : flsdw.Comp_DWInlet,
+      'DWHose'            : flsdw.Comp_DWHose,
+  }, raiseerror):
     result = False
   if not registerComps({
       'Pump'              : flsp.Comp_Pump,
       'PumpCentrifugal'   : flsp.Comp_PumpCentrifugal,
       'PumpSerial'        : flsp.Comp_PumpSerial,
       'PumpParallel'      : flsp.Comp_PumpParallel,
-  }):
+  }, raiseerror):
     result = False
   if not registerComps({
       'Valve_NR'          : flsv.Comp_Valve_NR,
@@ -220,7 +228,7 @@ def registerAllComps(raiseerror: bool=True) -> bool:  # pylint: disable=unused-a
       'Valve_Kv'          : flsv.Comp_Valve_Kv,
       'Valve_3W'          : flsv.Comp_Valve_3W,
       'Valve_DS'          : flsv.Comp_Valve_DS,
-  }):
+  }, raiseerror):
     result = False
   return result
 
@@ -234,14 +242,17 @@ def getDefaultMedium() -> flsme.Medium:
   '''
   return _default_medium
 
-def setDefaultMedium(value: flsme.Medium) -> None:
+def setDefaultMedium(value: str | flsme.Medium) -> None:
   ''' Set the default medium.
 
   Args:
-    value (flsme.Medium): Default medium.
+    value (str | flsme.Medium): Default medium or its product name.
+
+  Raises:
+    TypeError: Value is not a string or a Medium.
   '''
   global _default_medium
-  _default_medium = value
+  _default_medium = _toMedium(value)
 
 def getDefaultMaterial() -> flsma.Material:
   ''' Return the current default material.
@@ -251,14 +262,17 @@ def getDefaultMaterial() -> flsma.Material:
   '''
   return _default_material
 
-def setDefaultMaterial(value: flsma.Material) -> None:
+def setDefaultMaterial(value: str | flsma.Material) -> None:
   ''' Set the default material.
 
   Args:
-    value (flsma.Material): Default material.
+    value (str | flsma.Material): Default material or its name.
+
+  Raises:
+    TypeError: Value is not a string or a Material.
   '''
   global _default_material
-  _default_material = value
+  _default_material = _toMaterial(value)
 
 # --------------------------------------------------------------------------
 # OBJECT FACTORIES
@@ -337,6 +351,35 @@ def getNetwork(**kwargs: Any) -> flsnet.Network:
 
 # --------------------------------------------------------------------------
 # LOCAL UTILITIES
+def _toMedium(value: Any) -> flsme.Medium:
+  ''' Convert a product name or Medium to a Medium.
+
+  Args:
+    value (str | flsme.Medium): Medium or product name.
+
+  Returns:
+    flsme.Medium: Medium object.
+  '''
+  if isinstance(value, flsme.Medium):
+    return value
+  if isinstance(value, str):
+    return flsme.Medium(prd=value)
+  raise TypeError(f'Default medium must be a str or Medium, got {type(value).__name__}')
+
+def _toMaterial(value: Any) -> flsma.Material:
+  ''' Convert a material name or Material to a Material.
+
+  Args:
+    value (str | flsma.Material): Material or material name.
+
+  Returns:
+    flsma.Material: Material object.
+  '''
+  if isinstance(value, flsma.Material):
+    return value
+  if isinstance(value, str):
+    return flsma.Material(mat=value)
+  raise TypeError(f'Default material must be a str or Material, got {type(value).__name__}')
 def _getCompName() -> str:
   ''' Generate the next automatic component name.
 

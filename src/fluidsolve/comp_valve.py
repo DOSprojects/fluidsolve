@@ -118,15 +118,40 @@ class Comp_Valve(flsb.Comp_Base):  # pylint: disable=invalid-name
 
   # --------------------------------------------------------------------------
   # PHYSICS
-  def calcK(self, Q: Quantity, sense: int, pin: int=1, pout: int=2) -> float:  # pylint: disable=unused-argument
+  def _requireD(self) -> Quantity:  # pylint: disable=invalid-name
+    ''' Return the bore diameter.
+
+    Raises:
+      ValueError: If no diameter was given.
+    '''
+    if self._D is None:
+      raise ValueError(f'Valve "{self._name}" needs a diameter D to calculate head')
+    return self._D
+
+  def calcK(self, Q: Quantity, sense: int=1, pin: int=1, pout: int=2) -> float:  # pylint: disable=unused-argument
     '''
     Default valve behavior: open.
     '''
     return 0.0
 
   def calcH(self, Q: Quantity, sense: int=1, pin: int=1, pout: int=2) -> Quantity:
+    ''' Head loss from the valve loss coefficient and the velocity in the valve diameter.
+
+    Args:
+      Q (Quantity): Flow rate.
+      sense (int, optional): Flow direction indicator.
+      pin (int, optional): Inlet port index.
+      pout (int, optional): Outlet port index.
+
+    Returns:
+      Quantity: Head loss in equivalent meters of fluid.
+
+    Raises:
+      ValueError: If the valve has no diameter D.
+    '''
+    lD = self._requireD()
     lQ = flsa.toUnits(Q, u.m**3/u.h)
-    return flsu.KtoH(self.calcK(lQ, sense, pin, pout), flsu.Qtov(lQ, self._D)) * self._sign
+    return flsu.KtoH(self.calcK(lQ, sense, pin, pout), flsu.Qtov(lQ, lD)) * self._sign
 
   # --------------------------------------------------------------------------
   # REPRESENTATION
@@ -135,7 +160,7 @@ class Comp_Valve(flsb.Comp_Base):  # pylint: disable=invalid-name
     sdetail = detail // 10
     txt = super().toString(sdetail) + '\n'
     txt += f' State:{self._state:.2f} '
-    txt += f' D:{self._D:.2f~P} '
+    txt += ' D:n/a ' if self._D is None else f' D:{self._D:.2f~P} '
     return txt
 
 # =============================================================================
@@ -155,6 +180,17 @@ class Comp_Valve_NR(Comp_Valve):  # pylint: disable=invalid-name
   # --------------------------------------------------------------------------
   # PHYSICS
   def calcK(self, Q: Quantity, sense: int=1, pin: int=1, pout: int=2) -> float:
+    ''' Non-return valve: free flow in the open direction, blocked (1e6) in the other.
+
+    Args:
+      Q (Quantity): Flow rate.
+      sense (int, optional): Flow direction indicator.
+      pin (int, optional): Inlet port index.
+      pout (int, optional): Outlet port index.
+
+    Returns:
+      float: Head loss coefficient.
+    '''
     if (sense > 0 and pin < pout) or (sense < 0 and pin > pout):
       return 0.0
     else:
@@ -179,6 +215,17 @@ class Comp_Valve_01(Comp_Valve):  # pylint: disable=invalid-name
   # --------------------------------------------------------------------------
   # PHYSICS
   def calcK(self, Q: Quantity, sense: int=1, pin: int=1, pout: int=2) -> float:  # pylint: disable=unused-argument
+    ''' On/off valve: closed (1e6) when the state is 0 or less, otherwise open (0).
+
+    Args:
+      Q (Quantity): Flow rate.
+      sense (int, optional): Flow direction indicator.
+      pin (int, optional): Inlet port index.
+      pout (int, optional): Outlet port index.
+
+    Returns:
+      float: Head loss coefficient.
+    '''
     if self._state <= 0.0:
       return 1e6
     else:
@@ -260,6 +307,17 @@ class Comp_Valve_Kv(Comp_Valve):  # pylint: disable=invalid-name
   # --------------------------------------------------------------------------
   # PHYSICS
   def calcK(self, Q: Quantity, sense: int=1, pin: int=1, pout: int=2) -> float:  # pylint: disable=unused-argument
+    ''' Kv valve: loss coefficient from the opening (state, 0..1) and the Kv characteristic.
+
+    Args:
+      Q (Quantity): Flow rate.
+      sense (int, optional): Flow direction indicator.
+      pin (int, optional): Inlet port index.
+      pout (int, optional): Outlet port index.
+
+    Returns:
+      float: Head loss coefficient, at most 1e6 (closed).
+    '''
     state = min(max(0.0, self._state), 1.0)
     if state <= 0.0:
       return 1e6
@@ -267,7 +325,7 @@ class Comp_Valve_Kv(Comp_Valve):  # pylint: disable=invalid-name
       kv = self._Kvs * state
     else:
       kv = self._Kvs * (self._R ** state - 1.0) / (self._R - 1.0)
-    return min(1e6, flsu.KvtoK(kv, self._D))
+    return min(1e6, flsu.KvtoK(kv, self._requireD()))
 
 # =============================================================================
 # 3-WAY VALVE
@@ -343,9 +401,9 @@ class Comp_Valve_DS(Comp_Valve):  # pylint: disable=invalid-name
       2: {(1,2): 0.7, (1,3): 0.7, (1,4): 0.7, (2,3): 0.7, (2,4): 0.7, (3,4): 0.7},
     }
     if self._state not in self._conn:
-      raise ValueError(f'Invalid state for 3-way valve: {self._state}')
+      raise ValueError(f'Invalid state for double seat valve: {self._state}')
     if not (1 <= pin <= self._nports and 1 <= pout <= self._nports):
-      raise ValueError(f'Invalid ports for 3-way valve: pin={pin}, pout={pout}')
+      raise ValueError(f'Invalid ports for double seat valve: pin={pin}, pout={pout}')
     if pin == pout:
       raise ValueError(f'pin and pout must be different: pin={pin}, pout={pout}')
     k_state = k_values[self._state]

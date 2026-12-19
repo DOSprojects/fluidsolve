@@ -399,6 +399,11 @@ class PlotQHcurve:
       ]
     )
     self._extra: dict = {}
+    # a single object is accepted as well as a list
+    self._pumps, self._circuits, self._wpoints, self._spoints = [
+      list(items) if isinstance(items, (list, tuple)) else [items]
+      for items in (self._pumps, self._circuits, self._wpoints, self._spoints)
+    ]
     # generate objects
     self._fig   : flsp.PlotFigure = flsp.PlotFigure(**args.restArgs())
     # specific configuration

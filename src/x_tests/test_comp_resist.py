@@ -219,9 +219,47 @@ def test_comp_parallel2_uses_solver_result_and_reports_failure(monkeypatch) -> N
     return SimpleNamespace(success=False, x=np.array([0.75]), message='failed', status=4)
 
   monkeypatch.setattr(module_under_test, 'root', fake_fail)
-  with pytest.warns(RuntimeWarning, match='failed|no convergence'):
+  with pytest.raises(module_under_test.flsa.ConvergenceError, match='failed|no convergence'):
     parallel.calcH(2)
-  assert parallel.getQ()[0].to(module_under_test.u.m**3 / module_under_test.u.h).magnitude == pytest.approx(2.0)
-  assert parallel.getQ()[1].to(module_under_test.u.m**3 / module_under_test.u.h).magnitude == pytest.approx(0.0)
   assert 'Sub-Components: (2):' in parallel.toString()
   assert 'idx | Comp' in parallel.toString()
+
+
+def test_appendage_generic_geometry_defaults():
+  import math
+  t = module_under_test.Comp_Tube(L=5, D=50)
+  assert t.Dh.to('mm').magnitude == pytest.approx(50)
+  assert t.Aflow.to('m**2').magnitude == pytest.approx(math.pi / 4 * 0.05**2)
+  assert t.phi == 1.0
+
+def test_calcq_returns_positive_flow_for_negative_guess():
+  t = module_under_test.Comp_Tube(L=100, D=50)
+  q_pos = t.calcQ(5, guess=10)
+  q_neg = t.calcQ(5, guess=-10)
+  assert q_pos.magnitude > 0
+  assert q_neg.magnitude == pytest.approx(q_pos.magnitude)
+
+def test_calcK_sense_defaults_to_forward():
+  bend = module_under_test.Comp_Bend(D=80)
+  tube = module_under_test.Comp_Tube(L=10, D=50)
+  assert bend.calcK(10) == pytest.approx(bend.calcK(10, 1))
+  assert tube.calcK(10) == pytest.approx(tube.calcK(10, 1))
+
+def test_phe_port_loss_scales_with_passes():
+  def head(passes):
+    phe = module_under_test.Comp_PHE(Nplaten=21, Npasses=passes, Phi=1.17, Lplaat=1e-6, Bplaat=150, Dkanaal=3, Npoorten=4, Dpoort=32)
+    return abs(phe.calcH(10).magnitude)
+  v = (10 / 3600) / (np.pi / 4 * 0.032**2)
+  assert head(1) == pytest.approx(1.4 * v**2 / 2 / 9.81, rel=1e-2)
+  assert head(2) == pytest.approx(2 * head(1), rel=1e-2)
+
+def test_phe_calcK_is_positive_and_consistent_with_calcH():
+  phe = module_under_test.Comp_PHE(Nplaten=21, Npasses=1, Phi=1.17, Lplaat=450, Bplaat=150, Dkanaal=3, Npoorten=4, Dpoort=32)
+  H = phe.calcH(10)
+  K = phe.calcK(10)
+  v = (10 / 3600) / (np.pi / 4 * 0.032**2)
+  assert H.magnitude < 0
+  assert K > 0
+  assert K == pytest.approx(abs(H.magnitude) * 2 * 9.81 / v**2, rel=1e-2)
+  assert phe.calcK(0) == 0.0
+  assert phe.calcH(0).magnitude == 0.0

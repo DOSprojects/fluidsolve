@@ -17,6 +17,7 @@ from .___version import (
   __version__,
   )
 from .aux_tools import (
+  ConvergenceError,
   toUnits,
   prepareArgs,
   getPumpCurveDataText,
@@ -144,6 +145,7 @@ __all__ = [
   'prepareArgs',
   'ptoH',
   'toUnits',
+  'ConvergenceError',
   'vtoQ',
   'initFluidsolve',
   'registerComp',

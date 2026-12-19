@@ -68,6 +68,18 @@ def test_init_fluidsolve_converts_default_names_to_objects() -> None:
   assert isinstance(module_under_test.getDefaultMaterial(), module_under_test.flsma.Material)
   assert isinstance(module_under_test.getDefaultMedium(), module_under_test.flsme.Medium)
 
+def test_init_fluidsolve_keeps_defaults_that_are_not_passed() -> None:
+  material = module_under_test.flsma.Material(name='steel', rho=800.0, k=2.0, e=5.0)
+  medium = module_under_test.flsme.Medium(prd='water')
+  module_under_test.initFluidsolve(prefix_comp='X', prefix_wpt='Y', default_material=material, default_medium=medium)
+
+  module_under_test.initFluidsolve(prefix_comp='Z')
+
+  assert module_under_test._prefix_comp == 'Z'
+  assert module_under_test._prefix_wpt == 'Y'
+  assert module_under_test.getDefaultMaterial() is material
+  assert module_under_test.getDefaultMedium() is medium
+
 def test_register_comp_rejects_duplicate_by_default(monkeypatch) -> None:
   monkeypatch.setattr(module_under_test, '_comps', {'Demo': object()})
 
@@ -102,7 +114,7 @@ def test_register_comps_returns_false_if_any_registration_fails(monkeypatch) -> 
   assert calls == [('Good', 1, False), ('Bad', 2, False)]
 
 def test_register_all_comps_returns_false_if_any_group_fails(monkeypatch) -> None:
-  results = iter([True, False, True, True])
+  results = iter([True, False, True, True, True])
   calls = []
 
   def fake_register_comps(comps: dict, raiseerror: bool=True) -> bool:
@@ -112,11 +124,18 @@ def test_register_all_comps_returns_false_if_any_group_fails(monkeypatch) -> Non
   monkeypatch.setattr(module_under_test, 'registerComps', fake_register_comps)
 
   assert module_under_test.registerAllComps() is False
-  assert len(calls) == 4
+  assert len(calls) == 5
   assert {'Dummy', 'Reverse'} == calls[0][0]
   assert 'Hstatic' in calls[1][0]
-  assert 'Pump' in calls[2][0]
-  assert 'Valve_NR' in calls[3][0]
+  assert 'DWTube' in calls[2][0]
+  assert 'Pump' in calls[3][0]
+  assert 'Valve_NR' in calls[4][0]
+
+def test_register_all_comps_passes_raiseerror_and_can_be_repeated() -> None:
+  assert module_under_test.registerAllComps(raiseerror=False) is False
+  assert 'Tube' in module_under_test._comps
+  with pytest.raises(ValueError, match='already registered'):
+    module_under_test.registerAllComps()
 
 def test_default_setters_replace_defaults() -> None:
   material = module_under_test.flsma.Material(name='custom', rho=900.0, k=3.0, e=6.0)
@@ -127,6 +146,17 @@ def test_default_setters_replace_defaults() -> None:
 
   assert module_under_test.getDefaultMaterial() is material
   assert module_under_test.getDefaultMedium() is medium
+
+def test_default_setters_convert_names_and_reject_other_types() -> None:
+  module_under_test.setDefaultMedium('water')
+  module_under_test.setDefaultMaterial('rvs')
+
+  assert isinstance(module_under_test.getDefaultMedium(), module_under_test.flsme.Medium)
+  assert isinstance(module_under_test.getDefaultMaterial(), module_under_test.flsma.Material)
+  with pytest.raises(TypeError, match='Default medium'):
+    module_under_test.setDefaultMedium(None)
+  with pytest.raises(TypeError, match='Default material'):
+    module_under_test.setDefaultMaterial(5)
 
 def test_get_comp_builds_instance_with_defaults(monkeypatch) -> None:
   class DummyComp:

@@ -31,7 +31,6 @@ Typical usage::
 # =============================================================================
 from typing                 import Any
 import math
-import warnings
 from scipy.optimize         import root
 # module own
 import fluidsolve.aux_tools as flsa
@@ -142,6 +141,14 @@ class Wpoint ():
     return self
 
   def toString(self, detail: int=0) -> str:  # pylint: disable=unused-argument
+    ''' One-line text representation with flow rate and head.
+
+    Args:
+      detail (int, optional): Unused.
+
+    Returns:
+      str: Description.
+    '''
     if self._name=='':
       return f'Pt: Q: {self._Q.to(u.m**3/u.h):.2f~P}, H: {self.H.to(u.m):.2f~P}'
     else:
@@ -270,8 +277,7 @@ def calcOperatingPoint(c1: Any, c2:Any, guess: Any=None) -> tuple:
       continue
     break
   else:
-    warnings.warn(last_msg, RuntimeWarning, stacklevel=2)
-    return (0.0 * u.m**3 / u.h, 0.0 * u.m)
+    raise flsa.ConvergenceError(last_msg)
   # process result
   Q = q_mag * u.m**3/u.h
   H = abs(c2.calcH(Q, 1))

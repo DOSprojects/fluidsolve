@@ -49,6 +49,16 @@ def test_comp_valve_base_calcH_uses_loss_conversion(monkeypatch) -> None:
 
   assert valve.calcH(10).magnitude == pytest.approx(-5.0)
 
+def test_valve_without_diameter_prints_and_raises_clear_error() -> None:
+  valve = module_under_test.Comp_Valve(name='v1', state=1)
+  kv_valve = module_under_test.Comp_Valve_Kv(name='v2', Kvs=30, state=1)
+
+  assert 'D:n/a' in valve.toString()
+  with pytest.raises(ValueError, match='needs a diameter D'):
+    valve.calcH(5)
+  with pytest.raises(ValueError, match='needs a diameter D'):
+    kv_valve.calcK(5)
+
 def test_comp_valve_nr_allows_only_forward_flow() -> None:
   valve = module_under_test.Comp_Valve_NR(D=50)
 
@@ -125,11 +135,11 @@ def test_comp_valve_ds_connections_and_calcK_errors() -> None:
   assert valve.calcK(1, pin=2, pout=4) == pytest.approx(0.7)
 
   valve.state = 9
-  with pytest.raises(ValueError, match='Invalid state for 3-way valve'):
+  with pytest.raises(ValueError, match='Invalid state for double seat valve'):
     valve.calcK(1, pin=1, pout=2)
 
   valve.state = 1
-  with pytest.raises(ValueError, match='Invalid ports for 3-way valve'):
+  with pytest.raises(ValueError, match='Invalid ports for double seat valve'):
     valve.calcK(1, pin=5, pout=2)
   with pytest.raises(ValueError, match='pin and pout must be different'):
     valve.calcK(1, pin=1, pout=1)

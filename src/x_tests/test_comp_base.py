@@ -101,6 +101,18 @@ def test_comp_base_calcq_uses_root_result(monkeypatch) -> None:
   assert result.magnitude == 12
   assert result.units == module_under_test.u.m**3 / module_under_test.u.h
 
+def test_comp_base_calcq_raises_when_solver_fails(monkeypatch) -> None:
+  comp = module_under_test.Comp_Base(name='base')
+  monkeypatch.setattr(comp, 'calcH', lambda flow, sense=1, pin=1, pout=2: 0 * module_under_test.u.m)
+  monkeypatch.setattr(
+    module_under_test,
+    'root',
+    lambda func=None, x0=None, method=None: types.SimpleNamespace(success=False, x=[0.0], message='failed', status=4),
+  )
+
+  with pytest.raises(module_under_test.flsa.ConvergenceError, match='did not converge'):
+    comp.calcQ(1 * module_under_test.u.m)
+
 def test_comp_base_string_representation_contains_metadata() -> None:
   comp = module_under_test.Comp_Base(name='base', state=2)
 
@@ -156,3 +168,12 @@ def test_comp_reverse_raises_when_wrapped_component_has_no_calck() -> None:
 
   with pytest.raises(AttributeError, match='has no calcK'):
     comp.calcK(5)
+
+def test_comp_reverse_copy_and_clone_do_not_recurse() -> None:
+  import copy
+  wrapped = module_under_test.Comp_Dummy(name='wrapped')
+  comp = module_under_test.Comp_Reverse(name='rev', reverse=wrapped)
+
+  for dup in (copy.copy(comp), copy.deepcopy(comp), comp.clone()):
+    assert isinstance(dup, module_under_test.Comp_Reverse)
+    assert dup.part == 'Reverse'

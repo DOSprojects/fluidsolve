@@ -69,8 +69,7 @@ def calcOrifice(**kwargs: Any) -> Any:
       Pout (int | float | Quantity, optional): The pressure after the orifice (in bar).
         If not provided, this is the variable to be calculated.
       meter (str, optional): Fluids orifice meter type.
-      orifice (int | float | Quantity | str, optional): Orifice diameter (in mm) or, when used
-        as the orifice_taps slot, the tap position string (e.g. ``'corner'``).
+      taps (str, optional): Fluids orifice tap position (default ``'corner'``).
   '''
 
   args_in = flsa.GetArgs(kwargs)
@@ -130,7 +129,7 @@ def calcOrifice(**kwargs: Any) -> Any:
     ]
   )
   orifice_taps: str = args_in.getArg(
-    'orifice',
+    'taps',
     [
         flsa.vFun.default('corner'),
         flsa.vFun.istype(str),
@@ -189,7 +188,6 @@ def calcOrifice2(circuit: Any, Q: Any, d: Any, Puit: Any=1*u.bar, meter_type: An
     # Bereken dP voor geschatte orifice diameter
     dPcalc = fu.dP_orifice(D=d, Do=d_orif, P1=Pcalc, P2=Puit, C=C)
     err = dPcalc - dP
-    print(f'Pcalc={Pcalc:.2f}, dPcalc={dPcalc:.4f}, err={err:.4f}, beta={beta:.4f}, C={C:.2f}')
     return err
 
   m = Q * circuit.rho
@@ -197,7 +195,6 @@ def calcOrifice2(circuit: Any, Q: Any, d: Any, Puit: Any=1*u.bar, meter_type: An
   dP = fu.P_from_head(head=H, rho=circuit.rho)
   #Pin = Puit + dP                                 # druk boven = druk onder + drukverlies
   beta = newton(solverfun, x0=0.05, tol=1E-8)
-  print(f'Orifice diameter: {d*beta}')
   return d*beta
 
 # =============================================================================
@@ -239,9 +236,9 @@ def KvtoK(Kv: int | float | Quantity, D: int | float | Quantity) -> float:
   Returns:
       float: loss coefficient
   '''
-  lKv = flsa.toUnits(Kv, u.m**3/u.h)
-  lD = flsa.toUnits(D, u.m)
-  return (1.6E9 * (lD ** 4) * lKv **-2).magnitude
+  lKv = flsa.toUnits(Kv, u.m**3/u.h).magnitude
+  lD = flsa.toUnits(D, u.mm).to(u.m).magnitude
+  return 1.6E9 * lD**4 / lKv**2
 
 # =============================================================================
 def KtoKv(K: int | float, D: int | float | Quantity) -> Quantity:
@@ -254,8 +251,8 @@ def KtoKv(K: int | float, D: int | float | Quantity) -> Quantity:
   Returns:
       Quantity: valve flow coefficient (in m3/h)
   '''
-  lD = flsa.toUnits(D, u.m)
-  return (4.E4 * ((lD ** 4 / K)**0.5)).to(u.m**3/u.h)
+  lD = flsa.toUnits(D, u.mm).to(u.m).magnitude
+  return 4.E4 * lD**2 / K**0.5 * u.m**3/u.h
 
 # =============================================================================
 def CvtoK(Cv: int | float | Quantity, D: int | float | Quantity) -> float:
@@ -268,13 +265,11 @@ def CvtoK(Cv: int | float | Quantity, D: int | float | Quantity) -> float:
   Returns:
       float: loss coefficient
   '''
-  lCv = flsa.toUnits(Cv, u.gal/u.min)
-  lD = flsa.toUnits(D, u.m)
-  return (1.6E9 * (lD ** 4) * (lCv / 1.156) **-2).magnitude
+  return KvtoK(CvtoKv(Cv), D)
 
 # =============================================================================
 def KtoCv(K: int | float, D: int | float | Quantity) -> Quantity:
-  ''' Calculate imperial valve flow coefficient Kv from loss coefficient K
+  ''' Calculate imperial valve flow coefficient Cv from loss coefficient K
 
   Args:
       K (int | float): loss coefficient
@@ -283,11 +278,10 @@ def KtoCv(K: int | float, D: int | float | Quantity) -> Quantity:
   Returns:
       Quantity: valve flow coefficient (in gallons/min)
   '''
-  lD = flsa.toUnits(D, u.m)
-  return (1.156E4 * ((lD ** 4 / K)**0.5)).to(u.gal/u.min)
+  return KvtoCv(KtoKv(K, D))
 
 # =============================================================================
-def CvtoKv(Cv: int | float | Quantity) -> float:
+def CvtoKv(Cv: int | float | Quantity) -> Quantity:
   ''' Calculate valve flow coefficient Kv from imperial valve flow coefficient Cv
 
   Args:
@@ -296,10 +290,10 @@ def CvtoKv(Cv: int | float | Quantity) -> float:
   Returns:
       Quantity: valve flow coefficient (in m3/h)
   '''
-  return (flsa.toUnits(Cv, u.gal/u.min)/ 1.156).to(u.m**3/u.h)
+  return flsa.toUnits(Cv, u.gal/u.min).magnitude / 1.156 * u.m**3/u.h
 
 # =============================================================================
-def KvtoCv(Kv: int | float | Quantity) -> float:
+def KvtoCv(Kv: int | float | Quantity) -> Quantity:
   ''' Calculate imperial valve flow coefficient Cv from valve flow coefficient Kv
 
   Args:
@@ -308,7 +302,7 @@ def KvtoCv(Kv: int | float | Quantity) -> float:
   Returns:
     Quantity: imperial valve flow coefficient (in gallons/min)
   '''
-  return (1.156 * flsa.toUnits(Kv, u.gal/u.min)).to(u.gal/u.min)
+  return 1.156 * flsa.toUnits(Kv, u.m**3/u.h).magnitude * u.gal/u.min
 
 # =============================================================================
 def KtoH(K: int | float, v: int | float | Quantity) -> Quantity:

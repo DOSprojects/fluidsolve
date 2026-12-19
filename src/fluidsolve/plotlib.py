@@ -1171,7 +1171,7 @@ class PlotAxis:
     if has_manual_ticks:
       if self._vmin is None or self._vmax is None:
         raise ValueError('Need vmin and vmax when vstep is provided.')
-      ticks = np.arange(self._vmin, self._vmax + 1, self._vstep)
+      ticks = np.arange(self._vmin, self._vmax + self._vstep / 2, self._vstep)
     args = {}
     if self._type == 'x1':
       if self._shared:
@@ -1755,6 +1755,7 @@ class PlotButton:
 
   @property
   def widget(self) -> Any:
+    ''' Underlying matplotlib button widget (None until drawn). '''
     return self._widget
 
   def setExtra(self, key: str, **kwargs: int) -> None:
@@ -1902,6 +1903,7 @@ class PlotSlider:
 
   @property
   def widget(self) -> Any:
+    ''' Underlying matplotlib slider widget (None until drawn). '''
     return self._widget
 
   def setExtra(self, key: str, **kwargs: int) -> None:

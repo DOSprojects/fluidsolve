@@ -98,11 +98,8 @@ def test_calc_operating_point_raises_when_solver_fails(monkeypatch) -> None:
     lambda func, x0, method='hybr': types.SimpleNamespace(success=False, x=[1.0], message='no convergence', status=4),
   )
 
-  with pytest.warns(RuntimeWarning, match='did not converge|no convergence'):
-    q_op, h_op = module_under_test.calcOperatingPoint(comp1, comp2)
-
-  assert q_op.to(u.m**3 / u.h).magnitude == 0.0
-  assert h_op.to(u.m).magnitude == 0.0
+  with pytest.raises(module_under_test.flsa.ConvergenceError, match='did not converge|no convergence'):
+    module_under_test.calcOperatingPoint(comp1, comp2)
 
 def test_wpointdyn_uses_components_and_updates_from_operating_point(monkeypatch) -> None:
   comp1 = DummyComp('C1', factor=-1.0)

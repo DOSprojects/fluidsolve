@@ -3,6 +3,7 @@
 
 # other items
 _extra/
+project/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
