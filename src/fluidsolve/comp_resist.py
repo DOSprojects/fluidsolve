@@ -1299,7 +1299,7 @@ class Comp_Serial (Comp_Appendage):  # pylint: disable=invalid-name
   ''' Serial combination of components.
 
   Args:
-    item (list, optional): List of Comp_Base components to connect in series.
+    comps (list, optional): List of Comp_Base components to connect in series.
   '''
   # --------------------------------------------------------------------------
   # FIXED PROPERTIES
